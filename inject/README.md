@@ -8,6 +8,8 @@ Playlist membership is read from every accessible playlist page. Additions use t
 
 `player-fps-boost.js` adds an **FPS** button next to the native player settings. It offers Off and five Framegen quality levels for interpolation toward 60 fps. **Shift+D** or the Diagnostics menu option toggles the overlay. Both preferences are saved per browser. Local playback needs a secure context with WebGPU and video frame callbacks. The original video remains the playback and audio clock, so interpolation adds a small picture delay shown in diagnostics. Native captions, native picture-in-picture and video-only fullscreen use the native picture.
 
+`player-zoom.js` adds a **Video zoom** toggle next to the native player settings. It offers 1×–8× pointer-centered wheel zoom, bounded drag panning, and a live overview that shows the crop and offers a 1× reset. The focused picture accepts `+`, `−`, the arrow keys, and `0`. The native picture and FPS canvas share the same crop. Browser-painted captions, ASS and bitmap subtitles, native picture-in-picture, and video-only fullscreen use the unzoomed picture.
+
 `touch-thumbnail-play.js` changes the native action on non-folder video thumbnails from `link` to `resume`. Jellyfin's own shortcut handler then starts the normal playback flow, including resume position and playback navigation, while the title link remains available for the details view. Nested controls and dynamically rendered cards retain their native behavior.
 
 `video-card-widescreen.js` changes non-folder video cards from Jellyfin's square card and padder classes to its backdrop classes, giving thumbnails a 16:9 layout while retaining native image, title, and playback behavior.

@@ -1,13 +1,9 @@
 import { createFpsBoost, FPS_BOOST_QUALITIES, normalizeFpsBoostQuality } from './fps-boost/index.js';
 import { framegenModel } from './fps-boost/framegen/model.js';
+import { isPlayerVisible, usesNativePicture, watchNativePicture, watchPlayerView } from './player-view.js';
 
 const INSTALL_KEY = '__tmJellyfinFpsBoost';
 const STORAGE_KEY = 'jellyfin.fpsBoost';
-const OSD = '#videoOsdPage';
-const VIDEO = '.videoPlayerContainer > video.htmlvideoplayer';
-const SETTINGS = '.videoOsdBottom-maincontrols .btnVideoOsdSettings';
-const PLAYER_NODES = `${OSD}, .videoPlayerContainer, video.htmlvideoplayer, .btnVideoOsdSettings`;
-const HIDDEN = '.hide, [hidden]';
 
 const CSS = `
   .tm-fps-button { font-weight: 700; }
@@ -103,17 +99,6 @@ function element(tag, className, text) {
   node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function useNativePicture(video, canvas) {
-  const fullscreen = document.fullscreenElement ?? document.webkitFullscreenElement;
-  return Boolean(fullscreen && !fullscreen.contains(canvas))
-    || document.pictureInPictureElement === video
-    || Boolean(video.webkitPresentationMode && video.webkitPresentationMode !== 'inline')
-    // The browser paints native captions on the video surface itself.
-    || Array.from(video.textTracks).some(track => (
-      track.mode === 'showing' && (track.kind === 'subtitles' || track.kind === 'captions')
-    ));
 }
 
 function metric(value, unit = '') {
@@ -263,7 +248,7 @@ function mount(video, osd, settings, preferences, updatePreferences) {
   video.after(canvas);
   container.append(statusOverlay.overlay);
 
-  let nativePicture = useNativePicture(video, canvas);
+  let nativePicture = usesNativePicture(video, canvas);
   let status;
   function render() {
     container.classList.toggle('tm-fps-presenting', !nativePicture && status.active);
@@ -280,7 +265,7 @@ function mount(video, osd, settings, preferences, updatePreferences) {
   });
 
   function syncPictureMode() {
-    nativePicture = useNativePicture(video, canvas);
+    nativePicture = usesNativePicture(video, canvas);
     boost.setQuality(nativePicture ? 0 : preferences.quality);
     render();
   }
@@ -293,18 +278,12 @@ function mount(video, osd, settings, preferences, updatePreferences) {
   const styleObserver = new MutationObserver(updateLayout);
   styleObserver.observe(video, { attributes: true, attributeFilter: ['style', 'class'] });
   updateLayout();
-  document.addEventListener('fullscreenchange', syncPictureMode, { signal });
-  for (const event of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
-    video.addEventListener(event, syncPictureMode, { signal });
-  }
-  for (const event of ['addtrack', 'removetrack', 'change']) {
-    video.textTracks.addEventListener(event, syncPictureMode, { signal });
-  }
+  watchNativePicture(video, syncPictureMode, signal);
   controls.update(preferences);
   boost.setDiagnostics(preferences.debug);
 
   return {
-    video, osd, settings,
+    video, osd,
     update() {
       controls.update(preferences);
       boost.setDiagnostics(preferences.debug);
@@ -340,30 +319,18 @@ function install() {
     player?.update();
   }
 
-  function syncPlayer() {
-    const osd = [...document.querySelectorAll(OSD)].find(node => !node.closest(HIDDEN));
-    const video = [...document.querySelectorAll(VIDEO)].find(node => !node.closest(HIDDEN));
-    const settings = osd?.querySelector(SETTINGS);
-    if (player?.video === video && player?.osd === osd && player?.settings === settings) return;
-    player?.destroy();
-    player = video && settings ? mount(video, osd, settings, preferences, updatePreferences) : undefined;
-  }
-
-  const observer = new MutationObserver(records => {
-    const relevant = records.some(record => {
-      if (record.type === 'attributes') return record.target.matches(PLAYER_NODES);
-      return [...record.addedNodes, ...record.removedNodes].some(node => (
-        node.nodeType === Node.ELEMENT_NODE && (node.matches(PLAYER_NODES) || node.querySelector(PLAYER_NODES))
-      ));
-    });
-    if (relevant) syncPlayer();
+  const stopWatching = watchPlayerView((video, osd, settings) => {
+    player = mount(video, osd, settings, preferences, updatePreferences);
+    return () => {
+      player.destroy();
+      player = undefined;
+    };
   });
-  observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
 
   document.addEventListener('keydown', event => {
     if (!event.shiftKey || event.key.toLowerCase() !== 'd' || event.repeat || event.defaultPrevented
       || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (!player || !player.video.isConnected || player.osd.closest(HIDDEN)
+    if (!player || !isPlayerVisible(player.video) || !isPlayerVisible(player.osd)
       || event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
       || document.querySelector('.dialogContainer .dialog.opened, dialog[open]:not(.tm-fps-menu)')) return;
     event.preventDefault();
@@ -371,11 +338,9 @@ function install() {
     updatePreferences({ toggleDebug: true });
   }, { capture: true, signal: lifetime.signal });
 
-  syncPlayer();
   return () => {
-    observer.disconnect();
     lifetime.abort();
-    player?.destroy();
+    stopWatching();
     style.remove();
     delete window[INSTALL_KEY];
   };
